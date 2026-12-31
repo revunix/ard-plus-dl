@@ -18,7 +18,14 @@ import (
 )
 
 // runURL dispatches one ARD Plus URL.
-func (a *App) runURL(ctx context.Context, url string, skip int) error {
+func (a *App) runURL(ctx context.Context, url string, skip int) (runErr error) {
+	// Wait for the upload queue before reporting the result of this URL, so
+	// the process never exits while finished episodes are still uploading.
+	defer func() {
+		if err := a.drainUploads(); err != nil && runErr == nil {
+			runErr = err
+		}
+	}()
 	a.episodeFailures = 0
 	a.firstFailure = ""
 
@@ -77,6 +84,9 @@ func (a *App) movieFlow(ctx context.Context, movie *ardplus.Movie) error {
 		DirStem:     stem,
 	}
 	if skip, err := a.Manager.Prepare(item); skip || err != nil {
+		if skip && err == nil {
+			a.archiveExisting(ctx, item, nil)
+		}
 		return err
 	}
 	a.logf("Lade Film %s...", staging)
@@ -183,16 +193,16 @@ func (a *App) seriesFlow(ctx context.Context, series *ardplus.Series, skip int) 
 				if a.UI != nil {
 					a.UI.Event(Event{Kind: EventSkipped, Label: staging})
 				}
-				a.markDone(episode.ID, "")
+				// With SMB archiving an already downloaded file still has to
+				// be uploaded; it only counts as done once that succeeded.
+				a.archiveExisting(ctx, item, func() { a.markDone(episode.ID, "") })
 				continue
 			}
 			a.logf("Lade %s...", staging)
-			final, err := a.downloadItem(ctx, item, episode.ID, contentTypeEpisode, episode.DashURL, staging, staging, episode.ID)
-			if err != nil {
+			if _, err := a.downloadItem(ctx, item, episode.ID, contentTypeEpisode, episode.DashURL, staging, staging, episode.ID); err != nil {
 				a.recordEpisodeFailure("%s", err.Error())
 				continue
 			}
-			a.markDone(episode.ID, final)
 		}
 	}
 	if a.episodeFailures > 0 {
@@ -265,16 +275,14 @@ func (a *App) tatortFlow(ctx context.Context, slug string) error {
 			if a.UI != nil {
 				a.UI.Event(Event{Kind: EventSkipped, Label: staging})
 			}
-			a.markDone(episodeID, "")
+			a.archiveExisting(ctx, item, func() { a.markDone(episodeID, "") })
 			continue
 		}
 		a.logf("Lade %s...", staging)
-		final, err := a.downloadItem(ctx, item, movie.ID, contentTypeMovie, movie.DashURL, staging, staging, episodeID)
-		if err != nil {
+		if _, err := a.downloadItem(ctx, item, movie.ID, contentTypeMovie, movie.DashURL, staging, staging, episodeID); err != nil {
 			a.recordEpisodeFailure("%s", err.Error())
 			continue
 		}
-		a.markDone(episodeID, final)
 		// The pause keeps the requests to the API at a human pace. It gives
 		// up when the run is cancelled.
 		if err := sleep(ctx, time.Second); err != nil {
@@ -373,6 +381,14 @@ func (a *App) downloadItem(ctx context.Context, item download.Item, contentID, c
 	if a.UI != nil {
 		a.UI.Event(Event{Kind: EventDone, Label: label, Path: final, EpisodeID: episodeID})
 	}
+	// Queue the upload and return at once: the next episode downloads while
+	// this file is transferred. The library entry is marked only after the
+	// upload and the local deletion succeeded.
+	a.archiveFile(ctx, final, label, func() {
+		if episodeID != "" {
+			a.markDone(episodeID, final)
+		}
+	})
 	return final, nil
 }
 

@@ -82,6 +82,10 @@ Ohne URL startet die TUI und fragt die fehlenden Angaben ab. Optionen müssen vo
 | `--automatic` | Alle Staffeln/Episoden ohne Rückfrage verarbeiten |
 | `--links-file <datei>` | Mehrere URLs aus Datei (aktiviert `--automatic`) |
 | `--force-redownload` | Vorhandene Dateien und Teil-Downloads des Ziels verwerfen und neu laden |
+| `--smb <url>` | Fertige Dateien auf `smb://host/share[/zielordner]` hochladen und nach erfolgreichem Upload lokal löschen (siehe [SMB-Upload](#smb-upload)) |
+| `--smb-user <user>` | SMB-Benutzer (oder `ARD_PLUS_SMB_USER`) |
+| `--smb-password <pw>` | SMB-Passwort; besser `ARD_PLUS_SMB_PASSWORD` setzen, damit es nicht in der Shell-Historie steht |
+| `--smb-domain <domain>` | SMB-Domäne (oder `ARD_PLUS_SMB_DOMAIN`) |
 | `url` | ARD-Plus-Übersichtsseite: Film/Serie (`/details/...`), Tatort-Kategorie (`/kategorie/tatort-<stadt>` bzw. kurz `/tatort-<stadt>`) oder das Tatort-Archiv `/tatort`. Andere Hosts oder Pfade werden mit `Invalid URL: <Grund>` und Exit 1 abgelehnt |
 | `username`, `password` | Optional: eigene ARD-Plus-Zugangsdaten, beide nötig (siehe [Zugangsdaten](#zugangsdaten)) |
 | `skip` | Optional: erste N Episoden der **ersten Staffel** überspringen; `0`/`1` überspringt nichts |
@@ -97,7 +101,7 @@ Jeder normale Download trägt die URL automatisch in die Bibliothek ein.
 
 Mit einem Terminal (und ohne `--automatic`/`--links-file`) startet die interaktive Oberfläche mit einem kurzen **Startbildschirm** (Logo, Version, Ladeanzeige) und wechselt dann auf den **Katalog**: Er ist die Startseite und zeigt alle Serien und Filme von ARD Plus. Der Katalog lädt schon, während das Logo steht. Eine URL muss in der TUI nicht mehr eingegeben werden; fehlen beim ersten Start Zugangsdaten, fragt ein Formular nur danach. Die TUI benötigt mindestens 40x12 Zeichen. Lange Listen scrollen; ober- und unterhalb des sichtbaren Ausschnitts zeigt `… N weitere` die Anzahl der verborgenen Zeilen.
 
-**Erscheinungsbild**: In den Einstellungen (`s` im Katalog oder in der Bibliothek) lässt sich zwischen *Hell*, *Dunkel* und *Automatisch* wählen (`h`, `d`, `t`; mit `tab` bis zur Zeile „Erscheinungsbild“ blättern). Die Wahl wird gespeichert und beim nächsten Start wiederhergestellt. *Automatisch* erkennt die Hintergrundfarbe des Terminals und nimmt das passende Schema; *Hell* und *Dunkel* legen es fest. Jedes Schema malt die Oberfläche komplett in seinen Farben – inklusive Hintergrund –, damit die Ansicht unabhängig vom Terminal gleich aussieht.
+**Einstellungen**: In den Einstellungen (`s` im Katalog oder in der Bibliothek) stehen neben dem ARD-Plus-Zugang auch SMB-Ziel, SMB-Benutzer, SMB-Passwort und SMB-Domäne bereit. Sie werden gespeichert und beim nächsten Start automatisch verwendet; das SMB-Passwort liegt wie das ARD-Plus-Passwort im Schlüsselbund (bzw. in der Zugangsdatei). Ein leeres SMB-Ziel schaltet den Upload ab. **Erscheinungsbild**: Dort lässt sich außerdem zwischen *Hell*, *Dunkel* und *Automatisch* wählen (`h`, `d`, `t`; mit `tab` bis zur Zeile „Erscheinungsbild“ blättern). Die Wahl wird gespeichert und beim nächsten Start wiederhergestellt. *Automatisch* erkennt die Hintergrundfarbe des Terminals und nimmt das passende Schema; *Hell* und *Dunkel* legen es fest. Jedes Schema malt die Oberfläche komplett in seinen Farben – inklusive Hintergrund –, damit die Ansicht unabhängig vom Terminal gleich aussieht.
 
 Die Oberfläche ist in Kästen aufgebaut: eine Kopfzeile mit Programmname, Titel der Ansicht, Kontext und Uhrzeit, darunter die Inhalte in Kästen mit dünnem, abgerundetem Rahmen und dem Titel in der oberen Linie, unten eine Fußzeile mit fetten Tasten und gedämpften Beschreibungen. Der Kasten, in dem die Tasten wirken, trägt einen Rahmen in ARD-Blau, die übrigen treten in ruhigem Grau zurück; nebeneinanderstehende Kästen sind gleich hoch. Der markierte Eintrag hat links einen blauen Balken und eine Hintergrundfläche über die ganze Zeile. Die Hilfe öffnet sich als Fenster über der Seite, die dahinter abgeblendet wird. Ab 24 Zeilen Höhe stehen unter den Listen zwei weitere Kästen wie bei btop: das *Protokoll* mit den Meldungen der Sitzung samt Uhrzeit und die *Übersicht* mit Bibliothek, neuen Folgen, Download-Ziel, Erscheinungsbild und Version. Ab 60 Spalten bleibt links und rechts eine Spalte Rand frei. Beim Start zeigt der Splash das ARD-Plus-Logo der Website (weißes „ARD“ mit der „1“, blaue „PLUS“-Box), aus Halbblock-Pixeln gezeichnet und an die Größe des Terminals angepasst; im hellen Schema wird das Weiß zum ARD-Dunkelblau. Währenddessen werden Bibliothek und Katalog geladen.
 
@@ -221,6 +225,24 @@ Das Verzeichnis wird bei Bedarf angelegt. Ist es nicht schreibbar, läuft der Do
 - `download_log_<zeitstempel>.txt`
 
 Der Exit-Code ist 1, sobald ein Link fehlschlägt. Vorlage: [links.txt.example](links.txt.example)
+
+### SMB-Upload
+
+Mit `--smb` bzw. `ARD_PLUS_SMB_URL` landen fertige Downloads auf einer SMB-Freigabe; die lokale Datei wird danach gelöscht. Der Upload läuft im Hintergrund weiter, während die nächste Folge bereits heruntergeladen wird:
+
+```bash
+export ARD_PLUS_SMB_URL='smb://192.168.1.10/filme/ard-plus'
+export ARD_PLUS_SMB_USER='benutzer'
+export ARD_PLUS_SMB_PASSWORD='geheim'
+ard-plus-dl --automatic 'https://www.ardplus.de/details/...'
+```
+
+- Die Ordnerstruktur unterhalb des Download-Verzeichnisses bleibt erhalten (`Serie.S01.TAG/Folge.mp4` landet genauso im Zielordner).
+- Jede Datei wird zuerst als `<name>.ard-plus-dl-part` geschrieben, auf Vollständigkeit geprüft und dann umbenannt. Erst nach erfolgreichem Upload wird die lokale Datei (und ein leerer Staffelordner) gelöscht.
+- Schlägt ein Upload fehl, bleibt die lokale Datei liegen, der Lauf endet mit Fehler (Exit 1, in der Batch-Modus-Datei als fehlgeschlagen), und der nächste Lauf lädt die vorhandene Datei hoch, statt sie erneut herunterzuladen. In der Bibliothek bleibt die Folge so lange offen.
+- Am Ende eines Laufs wartet das Programm auf die noch laufenden Uploads. Mit `--download-new`, `--links-file` und in der TUI funktioniert derselbe Ablauf.
+- In der TUI zeigt das Download-Fenster eine Karte **Uploads** mit Status (wartet, lädt hoch, hochgeladen, fehlgeschlagen), Fortschrittsbalken, Bytes und SMB-Ziel; die Kopfzeile nennt zusätzlich `Upload erledigt/gesamt`.
+- Zugangsdaten lassen sich auch als `--smb-user`, `--smb-password` und `--smb-domain` übergeben; Umgebungsvariablen sind wegen der Prozessliste vorzuziehen. `smb://` und `//host/share/...` werden als Ziel akzeptiert. Alternativ alles in der TUI unter `s` eintragen.
 
 ## Docker
 

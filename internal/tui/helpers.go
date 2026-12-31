@@ -111,9 +111,17 @@ func (m *Model) splashTick() tea.Cmd {
 	})
 }
 
+// smbFieldCount is the number of SMB fields shown in the settings form.
+func (m *Model) smbFieldCount() int {
+	if m.formPurpose == formSettings {
+		return len(m.smbFields)
+	}
+	return 0
+}
+
 // themeFieldIndex is the position of the color scheme in the form.
 func (m *Model) themeFieldIndex() int {
-	return len(m.fields)
+	return len(m.fields) + m.smbFieldCount()
 }
 
 // showsThemeField reports whether the form offers the color scheme.
@@ -123,7 +131,7 @@ func (m *Model) showsThemeField() bool {
 
 // fieldCount is the number of focusable entries of the form.
 func (m *Model) fieldCount() int {
-	count := len(m.fields)
+	count := len(m.fields) + m.smbFieldCount()
 	if m.showsThemeField() {
 		count++
 	}
@@ -608,6 +616,12 @@ func (m *Model) resizeFields() {
 	m.fields[0].Width = min(base, 100)
 	m.fields[1].Width = min(base, 60)
 	m.fields[2].Width = min(base, 60)
+	if len(m.smbFields) == 4 {
+		m.smbFields[0].Width = min(base, 100)
+		m.smbFields[1].Width = min(base, 60)
+		m.smbFields[2].Width = min(base, 60)
+		m.smbFields[3].Width = min(base, 60)
+	}
 }
 
 func (m *Model) selectedEpisodeList() []store.KnownEpisode {

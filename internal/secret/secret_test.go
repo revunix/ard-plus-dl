@@ -294,3 +294,56 @@ func TestFile(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenSMBFileKeepsMainPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials")
+	mainStore := &File{Path: path}
+	smbStore := &File{Path: path, Key: "smb_password", Alias: "ARD_PLUS_SMB_PASSWORD"}
+	if err := mainStore.Set("ard-secret"); err != nil {
+		t.Fatalf("main Set: %v", err)
+	}
+	if err := smbStore.Set("smb-secret"); err != nil {
+		t.Fatalf("smb Set: %v", err)
+	}
+	gotMain, err := mainStore.Get()
+	if err != nil || gotMain != "ard-secret" {
+		t.Fatalf("main Get = %q, %v", gotMain, err)
+	}
+	gotSMB, err := smbStore.Get()
+	if err != nil || gotSMB != "smb-secret" {
+		t.Fatalf("smb Get = %q, %v", gotSMB, err)
+	}
+	if err := smbStore.Set("smb-neu"); err != nil {
+		t.Fatalf("smb Set again: %v", err)
+	}
+	if gotMain, _ := mainStore.Get(); gotMain != "ard-secret" {
+		t.Fatalf("main secret changed after SMB write: %q", gotMain)
+	}
+	if err := smbStore.Clear(); err != nil {
+		t.Fatalf("smb Clear: %v", err)
+	}
+	if _, err := smbStore.Get(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("smb Get after Clear = %v, want ErrNotFound", err)
+	}
+	if gotMain, _ := mainStore.Get(); gotMain != "ard-secret" {
+		t.Fatalf("main secret changed after SMB clear: %q", gotMain)
+	}
+}
+
+func TestKeychainEntriesAreSeparate(t *testing.T) {
+	keyring.MockInit()
+	mainStore := &Keychain{}
+	smbStore := &Keychain{User: smbKeyringUser}
+	if err := mainStore.Set("ard-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := smbStore.Set("smb-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mainStore.Get(); got != "ard-secret" {
+		t.Fatalf("main = %q", got)
+	}
+	if got, _ := smbStore.Get(); got != "smb-secret" {
+		t.Fatalf("smb = %q", got)
+	}
+}

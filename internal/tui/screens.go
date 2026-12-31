@@ -150,7 +150,7 @@ func (m *Model) startView() []string {
 	case formSettings:
 		subtitle = "Einstellungen"
 		cardTitle = "Einstellungen"
-		hint = "Zugangsdaten werden lokal gespeichert und nur für die Anmeldung bei ARD Plus verwendet."
+		hint = "ARD-Zugang und SMB-Ziel werden lokal gespeichert. SMB-Ziel leer lassen = nur lokal speichern; sonst wird nach erfolgreichem Upload lokal gelöscht."
 	case formAddURL:
 		subtitle = "Neue URL hinzufügen"
 		cardTitle = "Neue Serie"
@@ -176,6 +176,20 @@ func (m *Model) startView() []string {
 		}
 		row := marker + labelStyle.Render(padRight(labels[index], 16)) + " " + field.View()
 		rows = append(rows, row)
+	}
+	if m.formPurpose == formSettings {
+		smbLabels := []string{"SMB-Ziel", "SMB-Benutzer", "SMB-Passwort", "SMB-Domäne"}
+		for index, field := range m.smbFields {
+			fieldIndex := len(m.fields) + index
+			marker := "  "
+			labelStyle := theme.Muted
+			if fieldIndex == m.focus {
+				marker = cursorMark(true)
+				labelStyle = theme.Accent.Bold(true)
+			}
+			row := marker + labelStyle.Render(padRight(smbLabels[index], 16)) + " " + field.View()
+			rows = append(rows, row)
+		}
 	}
 	if m.showsThemeField() {
 		marker := "  "
@@ -392,6 +406,13 @@ func (m *Model) summaryView() []string {
 	counters := []string{fmt.Sprintf("%d von %d Downloads abgeschlossen.", finished, len(m.jobs))}
 	if failed > 0 {
 		counters = append(counters, theme.Danger.Render(fmt.Sprintf("%d %s fehlgeschlagen", failed, fileWord(failed))))
+	}
+	if uploadDone, uploadTotal := m.uploadCounts(); uploadTotal > 0 {
+		line := fmt.Sprintf("%d von %d Uploads erfolgreich.", uploadDone, uploadTotal)
+		if uploadDone < uploadTotal {
+			line = theme.Danger.Render(line)
+		}
+		counters = append(counters, line)
 	}
 
 	available := 1 << 30

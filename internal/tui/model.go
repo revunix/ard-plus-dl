@@ -125,6 +125,18 @@ type job struct {
 	seriesID  int64
 }
 
+// uploadEntry tracks one file on its way to the SMB share.
+type uploadEntry struct {
+	label     string
+	path      string
+	remote    string
+	status    string
+	err       string
+	done      int
+	total     int
+	startedAt time.Time
+}
+
 type detailSeasonSummary struct {
 	number int
 	total  int
@@ -140,6 +152,8 @@ type Options struct {
 	NeedsLogin       bool
 	Store            *store.Store
 	Secrets          secret.Store
+	SMBSecrets       secret.Store
+	SetSMB           func(url, user, password, domain string) error
 	Version          string
 	Splash           bool
 	Run              func(context.Context) error
@@ -163,6 +177,7 @@ type Model struct {
 	needsLogin bool
 	store      *store.Store
 	secrets    secret.Store
+	smbSecrets secret.Store
 
 	screen       Screen
 	splashTarget Screen
@@ -171,6 +186,7 @@ type Model struct {
 	height       int
 	focus        int
 	fields       []textinput.Model
+	smbFields    []textinput.Model
 	helpVisible  bool
 
 	seasons         []app.Season
@@ -227,8 +243,9 @@ type Model struct {
 	// downloadSeriesID is the entry of the running download.
 	downloadSeriesID int64
 
-	jobs []job
-	log  []string
+	jobs    []job
+	uploads []uploadEntry
+	log     []string
 	// The catalog of ARD Plus with its own cursor, search and genre filter.
 	catalog          []ardplus.CatalogItem
 	catalogGenres    []string
@@ -296,6 +313,7 @@ func newModel(opts Options) *Model {
 		needsLogin:   opts.NeedsLogin,
 		store:        opts.Store,
 		secrets:      opts.Secrets,
+		smbSecrets:   opts.SMBSecrets,
 		selection:    map[int]bool{},
 		detailChoice: map[int]bool{},
 		screen:       ScreenLoading,
@@ -349,6 +367,38 @@ func newModel(opts Options) *Model {
 	styleInput(&password)
 
 	model.fields = []textinput.Model{url, user, password}
+
+	smbURL := textinput.New()
+	smbURL.Prompt = ""
+	smbURL.Placeholder = "smb://server/freigabe/ziel"
+	smbURL.SetValue(cfg.SMBURL)
+	smbURL.Width = 70
+	styleInput(&smbURL)
+
+	smbUser := textinput.New()
+	smbUser.Prompt = ""
+	smbUser.Placeholder = "SMB-Benutzer"
+	smbUser.SetValue(cfg.SMBUser)
+	smbUser.Width = 40
+	styleInput(&smbUser)
+
+	smbPassword := textinput.New()
+	smbPassword.Prompt = ""
+	smbPassword.Placeholder = "SMB-Passwort"
+	smbPassword.EchoMode = textinput.EchoPassword
+	smbPassword.EchoCharacter = '•'
+	smbPassword.SetValue(cfg.SMBPassword)
+	smbPassword.Width = 40
+	styleInput(&smbPassword)
+
+	smbDomain := textinput.New()
+	smbDomain.Prompt = ""
+	smbDomain.Placeholder = "optional"
+	smbDomain.SetValue(cfg.SMBDomain)
+	smbDomain.Width = 30
+	styleInput(&smbDomain)
+
+	model.smbFields = []textinput.Model{smbURL, smbUser, smbPassword, smbDomain}
 	model.logVisible = true
 	model.spinner = spinner.New(spinner.WithSpinner(spinner.Dot))
 
@@ -402,6 +452,13 @@ func (m *Model) focusField(index int) {
 			m.fields[i].Focus()
 		} else {
 			m.fields[i].Blur()
+		}
+	}
+	for i := range m.smbFields {
+		if m.formPurpose == formSettings && index == len(m.fields)+i {
+			m.smbFields[i].Focus()
+		} else {
+			m.smbFields[i].Blur()
 		}
 	}
 	m.focus = index
@@ -646,6 +703,7 @@ func (m *Model) startRun() tea.Cmd {
 	}
 	m.running = true
 	m.jobs = nil
+	m.uploads = nil
 	m.log = nil
 	m.cancelled = false
 	m.screen = ScreenLoading
@@ -759,6 +817,7 @@ func (m *Model) downloadNew(entry store.Series) tea.Cmd {
 func (m *Model) beginDownload() {
 	m.cancelled = false
 	m.jobs = nil
+	m.uploads = nil
 	m.log = nil
 	if m.ctx.Err() != nil {
 		m.ctx, m.cancel = context.WithCancel(m.rootCtx)

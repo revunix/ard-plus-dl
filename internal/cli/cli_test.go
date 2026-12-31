@@ -685,3 +685,15 @@ func TestDisplayTitleFallsBackToTheURL(t *testing.T) {
 		t.Fatalf("displayTitle = %q, want the title", got)
 	}
 }
+
+func TestInvalidSMBURLExitsOne(t *testing.T) {
+	isolatedEnv(t)
+	t.Setenv("ARD_PLUS_SMB_URL", "")
+	code, _, stderr := runCLI(t, "--smb", "https://not-smb/share", "https://www.ardplus.de/details/foo")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "Invalid SMB URL") {
+		t.Fatalf("stderr = %q, want invalid SMB URL", stderr)
+	}
+}

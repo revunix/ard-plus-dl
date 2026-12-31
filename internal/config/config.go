@@ -57,6 +57,13 @@ type Options struct {
 	TokenFile       string
 	CredentialsFile string
 	WorkDir         string
+
+	// SMB upload destination and credentials. When SMBURL is set, finished
+	// files are uploaded there and deleted locally after a successful upload.
+	SMBURL      string
+	SMBUser     string
+	SMBPassword string
+	SMBDomain   string
 }
 
 // Batch reports whether the options select the links-file mode.
@@ -123,6 +130,30 @@ func ParseArgs(args []string) (*Options, error) {
 				return nil, errors.New("Error: --links-file requires a file argument")
 			}
 			o.LinksFile = args[i+1]
+			i += 2
+		case a == "--smb":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, errors.New("Error: --smb requires an SMB URL")
+			}
+			o.SMBURL = args[i+1]
+			i += 2
+		case a == "--smb-user":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, errors.New("Error: --smb-user requires a value")
+			}
+			o.SMBUser = args[i+1]
+			i += 2
+		case a == "--smb-password":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, errors.New("Error: --smb-password requires a value")
+			}
+			o.SMBPassword = args[i+1]
+			i += 2
+		case a == "--smb-domain":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, errors.New("Error: --smb-domain requires a value")
+			}
+			o.SMBDomain = args[i+1]
 			i += 2
 		case a == "--":
 			positional = append(positional, args[i+1:]...)
@@ -319,6 +350,24 @@ func ResolveCredentials(o *Options, env Env, stderr io.Writer) {
 		if o.Password == "" {
 			o.Password = password
 		}
+	}
+}
+
+// ResolveSMB fills the SMB destination and credentials from the environment.
+// Explicit command-line values win over the environment. Stored TUI settings
+// fill whatever remains empty afterwards (see cli.prefill).
+func ResolveSMB(o *Options, env Env) {
+	if o.SMBURL == "" {
+		o.SMBURL = env("ARD_PLUS_SMB_URL")
+	}
+	if o.SMBUser == "" {
+		o.SMBUser = env("ARD_PLUS_SMB_USER")
+	}
+	if o.SMBPassword == "" {
+		o.SMBPassword = env("ARD_PLUS_SMB_PASSWORD")
+	}
+	if o.SMBDomain == "" {
+		o.SMBDomain = env("ARD_PLUS_SMB_DOMAIN")
 	}
 }
 

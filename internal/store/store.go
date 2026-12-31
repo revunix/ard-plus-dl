@@ -18,9 +18,12 @@ import (
 
 // Setting keys.
 const (
-	SettingUsername = "username"
-	SettingLastURL  = "last_url"
-	SettingTheme    = "theme"
+	SettingUsername  = "username"
+	SettingLastURL   = "last_url"
+	SettingTheme     = "theme"
+	SettingSMBURL    = "smb_url"
+	SettingSMBUser   = "smb_user"
+	SettingSMBDomain = "smb_domain"
 )
 
 // Series kinds.

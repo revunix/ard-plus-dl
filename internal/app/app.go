@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/revunix/ard-plus-dl/internal/ardplus"
@@ -56,6 +57,11 @@ const (
 	EventSkipped
 	EventDone
 	EventFailed
+	EventUploadQueued
+	EventUploadStarted
+	EventUploadProgress
+	EventUploadDone
+	EventUploadFailed
 )
 
 // Event is one user-visible state change.
@@ -63,6 +69,7 @@ type Event struct {
 	Kind    EventKind
 	Label   string
 	Path    string
+	Remote  string
 	Message string
 	Done    int
 	Total   int
@@ -87,6 +94,12 @@ type Fetcher interface {
 	Mux(ctx context.Context, workDir string, tracks []dash.DownloadedTrack, out string) error
 }
 
+// Remote receives finished files. relPath is relative to the downloads
+// directory and keeps its season/movie folders.
+type Remote interface {
+	Put(ctx context.Context, localPath, relPath string, progress func(done, total int)) error
+}
+
 // App runs the download workflows.
 type App struct {
 	Config  *config.Options
@@ -94,6 +107,7 @@ type App struct {
 	API     *ardplus.Client
 	Fetcher Fetcher
 	Manager *download.Manager
+	Remote  Remote
 	UI      UI
 	Logf    func(format string, args ...any)
 
@@ -118,6 +132,29 @@ type App struct {
 	firstFailure    string
 	batchFailures   int
 	logFile         *os.File
+	logMu           sync.Mutex
+
+	remoteMu sync.RWMutex
+
+	uploadOnce  sync.Once
+	uploadCond  *sync.Cond
+	uploadMu    sync.Mutex
+	uploadQueue []uploadJob
+	uploadErrs  []error
+}
+
+// SetRemote swaps the upload destination, so settings saved in the TUI take
+// effect without restarting the application.
+func (a *App) SetRemote(remote Remote) {
+	a.remoteMu.Lock()
+	a.Remote = remote
+	a.remoteMu.Unlock()
+}
+
+func (a *App) remote() Remote {
+	a.remoteMu.RLock()
+	defer a.remoteMu.RUnlock()
+	return a.Remote
 }
 
 // automatic reports whether the flow must run without asking the user.
@@ -143,6 +180,8 @@ func (a *App) markDone(episodeID, path string) {
 
 func (a *App) logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
 	if a.Logf != nil {
 		a.Logf("%s", line)
 	}

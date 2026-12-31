@@ -17,7 +17,11 @@ func (m *Model) queueView() []string {
 	if jobIndex >= 0 {
 		position = jobIndex + 1
 	}
-	header := m.header("Downloads", fmt.Sprintf("Datei %d von %d", position, len(m.jobs)))
+	subtitle := fmt.Sprintf("Datei %d von %d", position, len(m.jobs))
+	if done, total := m.uploadCounts(); total > 0 {
+		subtitle += fmt.Sprintf(" · Upload %d/%d", done, total)
+	}
+	header := m.header("Downloads", subtitle)
 	footer := m.screenFooter(width)
 
 	maxContent := 1 << 30
@@ -35,9 +39,43 @@ func (m *Model) queueView() []string {
 
 	spacious := m.height <= 0 || m.height >= 18
 	var contentLines []string
-	queue := m.queueCard(width, maxContent)
+
+	// The upload card shares the space with the download queue. On short
+	// terminals it is dropped so the queue stays readable.
+	var uploadLines []string
+	uploadSpacer := 0
+	if m.hasUploadDisplay() {
+		uploadBudget := maxContent / 3
+		if spacious {
+			uploadBudget = min(9, uploadBudget)
+		} else {
+			uploadBudget = min(5, uploadBudget)
+		}
+		if uploadBudget >= cardOverhead(width)+1 {
+			uploadLines = m.uploadCard(width, uploadBudget)
+		}
+	}
+	queueBudget := maxContent
+	if len(uploadLines) > 0 {
+		if spacious {
+			uploadSpacer = 1
+		}
+		queueBudget = maxContent - len(uploadLines) - uploadSpacer
+		if queueBudget < cardOverhead(width)+2 {
+			uploadLines = nil
+			uploadSpacer = 0
+			queueBudget = maxContent
+		}
+	}
+	queue := m.queueCard(width, queueBudget)
 	contentLines = append(contentLines, queue...)
-	remaining := maxContent - len(queue)
+	if len(uploadLines) > 0 {
+		if uploadSpacer > 0 {
+			contentLines = append(contentLines, "")
+		}
+		contentLines = append(contentLines, uploadLines...)
+	}
+	remaining := maxContent - len(contentLines)
 	if remaining > 0 {
 		if spacious && remaining > 1 && m.logVisible {
 			// The reserved rows already hold this line.
@@ -167,6 +205,195 @@ func (m *Model) queueRows(inner, budget int) []string {
 		rows = append(rows, fitLine("  "+theme.Muted.Render(counter), inner))
 	}
 	return rows
+}
+
+// hasUploadDisplay reports whether the upload card belongs in the download
+// window: either an SMB target is configured or upload events already arrived.
+func (m *Model) hasUploadDisplay() bool {
+	if len(m.uploads) > 0 {
+		return true
+	}
+	return m.cfg != nil && m.cfg.SMBURL != ""
+}
+
+// uploadCounts returns the finished uploads and the total number.
+func (m *Model) uploadCounts() (done, total int) {
+	for _, item := range m.uploads {
+		if item.status == "fertig" {
+			done++
+		}
+	}
+	return done, len(m.uploads)
+}
+
+// uploadCard renders the upload queue with status, progress and destination.
+func (m *Model) uploadCard(width, maxLines int) []string {
+	inner := m.cardTextWidth(width)
+	rows := m.uploadRows(inner, maxLines-cardOverhead(width))
+	return m.renderCardBudgetFocus(width, "Uploads", rows, maxLines, false)
+}
+
+func (m *Model) uploadRows(inner, budget int) []string {
+	if len(m.uploads) == 0 {
+		row := theme.Muted.Render("Upload wird vorbereitet…")
+		if m.cfg != nil && m.cfg.SMBURL != "" {
+			row = theme.Muted.Render(fitLine("SMB-Ziel  "+m.cfg.SMBURL, inner))
+		}
+		return []string{row}
+	}
+	active := -1
+	finished, activeCount, waiting, failed := 0, 0, 0, 0
+	for index, item := range m.uploads {
+		switch item.status {
+		case "lädt":
+			active = index
+			activeCount++
+		case "fertig":
+			finished++
+		case "fehlgeschlagen":
+			failed++
+		default:
+			waiting++
+		}
+	}
+	if active < 0 {
+		// Show the newest failed upload's error when nothing is running.
+		for index := len(m.uploads) - 1; index >= 0; index-- {
+			if m.uploads[index].status == "fehlgeschlagen" {
+				active = index
+				break
+			}
+		}
+	}
+
+	itemBudget := len(m.uploads)
+	if budget > 0 {
+		// Reserve one line for the counter and up to two lines for the
+		// selected upload's bar and destination.
+		reserved := 1
+		if active >= 0 {
+			reserved += 2
+		}
+		itemBudget = max(1, budget-reserved)
+	}
+	start, end := 0, len(m.uploads)
+	if itemBudget < len(m.uploads) {
+		center := active
+		if center < 0 {
+			center = len(m.uploads) - 1
+		}
+		start = max(0, center-itemBudget/2)
+		end = min(len(m.uploads), start+itemBudget)
+		start = max(0, end-itemBudget)
+	}
+	rows := []string{}
+	if start > 0 {
+		rows = append(rows, theme.Muted.Render(fmt.Sprintf("  … %d weitere", start)))
+	}
+	for index := start; index < end; index++ {
+		item := m.uploads[index]
+		kind := pillNeutral
+		switch item.status {
+		case "lädt":
+			kind = pillOpen
+		case "fertig":
+			kind = pillDone
+		case "fehlgeschlagen":
+			kind = pillError
+		}
+		pill := renderPill(uploadStatusLabel(item.status), kind)
+		progress := ""
+		if item.total > 0 {
+			progress = fmt.Sprintf("%d%% (%s / %s)", uploadPercent(item.done, item.total),
+				formatBytes(item.done), formatBytes(item.total))
+		}
+		label := item.label
+		if label == "" {
+			label = item.remote
+		}
+		labelWidth := inner - ansi.StringWidth(pill) - 3 - ansi.StringWidth(progress)
+		if progress == "" {
+			labelWidth = inner - ansi.StringWidth(pill) - 3
+		}
+		label = fitToWidth(label, max(10, labelWidth))
+		head := "  " + pill + " " + label
+		if progress != "" {
+			gap := inner - ansi.StringWidth(head) - ansi.StringWidth(progress)
+			if gap < 1 {
+				gap = 1
+			}
+			head += strings.Repeat(" ", gap) + theme.Muted.Render(progress)
+		}
+		rows = append(rows, fitLine(head, inner))
+	}
+	if end < len(m.uploads) {
+		rows = append(rows, theme.Muted.Render(fmt.Sprintf("  … %d weitere", len(m.uploads)-end)))
+	}
+	if active >= 0 && active < len(m.uploads) {
+		item := m.uploads[active]
+		if item.status == "lädt" && item.total > 0 {
+			barWidth := max(inner-2, 8)
+			rows = append(rows, fitLine("  "+progressBar(item.done, item.total, barWidth), inner))
+		}
+		if item.err != "" && item.status == "fehlgeschlagen" {
+			for _, line := range wrapText("Fehler: "+item.err, inner-2) {
+				rows = append(rows, fitLine("  "+theme.Danger.Render(line), inner))
+			}
+		}
+		if item.remote != "" {
+			rows = append(rows, fitLine("  "+theme.Muted.Render("SMB")+"  "+item.remote, inner))
+		}
+	}
+	counter := fmt.Sprintf("%d hochgeladen", finished)
+	if activeCount > 0 {
+		counter += fmt.Sprintf(" · %d lädt", activeCount)
+	}
+	if waiting > 0 {
+		counter += fmt.Sprintf(" · %d wartet", waiting)
+	}
+	if failed > 0 {
+		counter += fmt.Sprintf(" · %d fehlgeschlagen", failed)
+	}
+	rows = append(rows, fitLine("  "+theme.Muted.Render(counter), inner))
+	return rows
+}
+
+func uploadStatusLabel(status string) string {
+	switch status {
+	case "lädt":
+		return "lädt hoch"
+	case "fertig":
+		return "hochgeladen"
+	default:
+		return status
+	}
+}
+
+func uploadPercent(done, total int) int {
+	if total <= 0 {
+		return 0
+	}
+	percent := done * 100 / total
+	if percent < 0 {
+		return 0
+	}
+	if percent > 100 {
+		return 100
+	}
+	return percent
+}
+
+func formatBytes(bytes int) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for value := int64(bytes) / unit; value >= unit && exp < 3; value /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 // renderCardBudget shrinks the content until the card fits the available

@@ -115,6 +115,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		}
+		if m.formPurpose == formSettings && m.focus >= len(m.fields) && m.focus < len(m.fields)+len(m.smbFields) {
+			index := m.focus - len(m.fields)
+			updated, cmd := m.smbFields[index].Update(msg)
+			m.smbFields[index] = updated
+			return m, cmd
+		}
 		if m.focus >= len(m.fields) {
 			return m, nil
 		}
@@ -687,6 +693,11 @@ func (m *Model) openSettings() {
 	m.formPurpose = formSettings
 	m.pendingDownload = nil
 	m.fields[0].SetValue(m.cfg.URL)
+	for index, value := range []string{m.cfg.SMBURL, m.cfg.SMBUser, m.cfg.SMBPassword, m.cfg.SMBDomain} {
+		if index < len(m.smbFields) {
+			m.smbFields[index].SetValue(value)
+		}
+	}
 	m.focusField(1)
 	m.startErr = nil
 	m.screen = ScreenStart

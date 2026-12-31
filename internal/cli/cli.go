@@ -24,6 +24,7 @@ import (
 	"github.com/revunix/ard-plus-dl/internal/download"
 	"github.com/revunix/ard-plus-dl/internal/media"
 	"github.com/revunix/ard-plus-dl/internal/secret"
+	"github.com/revunix/ard-plus-dl/internal/smb"
 	"github.com/revunix/ard-plus-dl/internal/store"
 	"github.com/revunix/ard-plus-dl/internal/tui"
 )
@@ -40,6 +41,11 @@ Options (they must come before the URL):
   --automatic            run without interactive prompts
   --links-file <file>    read URLs from <file> (batch mode)
   --force-redownload     delete existing files and download again
+  --smb <url>            upload finished files to smb://host/share[/dir] and
+                         delete them locally after a successful upload
+  --smb-user <user>      SMB user (or ARD_PLUS_SMB_USER)
+  --smb-password <pw>    SMB password (prefer ARD_PLUS_SMB_PASSWORD)
+  --smb-domain <domain>  SMB domain (or ARD_PLUS_SMB_DOMAIN)
   --library              list the stored series and their new episodes
   --json                 print the library as JSON (together with --library)
   --check                check every stored series for new episodes
@@ -51,6 +57,7 @@ Options (they must come before the URL):
 Environment: ARD_PLUS_USER, ARD_PLUS_PASSWORD, ARD_PLUS_CREDENTIALS_FILE,
              ARD_PLUS_FFMPEG, ARD_PLUS_FFPROBE,
              ARD_PLUS_DEBUG_DIR (schreibt manifest.mpd, tracks.txt, requests.log),
+             ARD_PLUS_SMB_URL, ARD_PLUS_SMB_USER, ARD_PLUS_SMB_PASSWORD, ARD_PLUS_SMB_DOMAIN,
              ARD_PLUS_LIBRARY (SQLite-Datei), DOWNLOADS_DIR, XDG_STATE_HOME, XDG_CONFIG_HOME
 
 Requirements: ffmpeg and ffprobe on PATH. Without a terminal the tool runs
@@ -83,6 +90,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	interactive := useTUI(opts, stdinTTY, stdoutTTY)
 
 	config.ResolveCredentials(opts, env, stderr)
+	config.ResolveSMB(opts, env)
 
 	opts.WorkDir, err = resolveWorkDir(opts)
 	if err != nil {
@@ -99,7 +107,14 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		defer state.Close()
 	}
 	secrets := secret.Open(opts.CredentialsFile)
-	prefill(opts, state, secrets, interactive)
+	smbSecrets := secret.OpenSMB(opts.CredentialsFile)
+	prefill(opts, state, secrets, smbSecrets, interactive)
+	if opts.SMBURL != "" {
+		if _, err := smb.ParseURL(opts.SMBURL); err != nil {
+			fmt.Fprintf(stderr, "Invalid SMB URL: %s\n", err)
+			return 1
+		}
+	}
 
 	if opts.LibraryMode != "" {
 		return runLibraryMode(ctx, opts, env, stdout, stderr, state, interactive, stdin, stdinTTY)
@@ -183,8 +198,23 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			NeedsLogin:  !hasToken,
 			Store:       state,
 			Secrets:     secrets,
+			SMBSecrets:  smbSecrets,
 			Version:     Version,
-			Splash:      true,
+			SetSMB: func(rawURL, user, password, domain string) error {
+				if rawURL == "" {
+					application.SetRemote(nil)
+					return nil
+				}
+				target, parseErr := smb.ParseURL(rawURL)
+				if parseErr != nil {
+					return parseErr
+				}
+				remote := smb.NewRemote(target, user, password, domain)
+				application.SetRemote(remote)
+				logs.Logf("SMB-Upload aktiv: %s (lokale Dateien werden nach erfolgreichem Upload gelöscht)", remote.Destination())
+				return nil
+			},
+			Splash: true,
 			Run: func(runCtx context.Context) error {
 				return application.Run(runCtx)
 			},
@@ -251,14 +281,30 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	return 0
 }
 
-// prefill fills missing values from the library and the password store.
-func prefill(opts *config.Options, state *store.Store, secrets secret.Store, interactive bool) {
+// prefill fills missing values from the library and the password stores.
+func prefill(opts *config.Options, state *store.Store, secrets, smbSecrets secret.Store, interactive bool) {
 	if opts.Username == "" && state != nil {
 		opts.Username = setting(state, store.SettingUsername)
 	}
 	if opts.Password == "" && secrets != nil {
 		if password, err := secrets.Get(); err == nil {
 			opts.Password = password
+		}
+	}
+	if state != nil {
+		if opts.SMBURL == "" {
+			opts.SMBURL = setting(state, store.SettingSMBURL)
+		}
+		if opts.SMBUser == "" {
+			opts.SMBUser = setting(state, store.SettingSMBUser)
+		}
+		if opts.SMBDomain == "" {
+			opts.SMBDomain = setting(state, store.SettingSMBDomain)
+		}
+	}
+	if opts.SMBPassword == "" && smbSecrets != nil {
+		if smbPassword, err := smbSecrets.Get(); err == nil {
+			opts.SMBPassword = smbPassword
 		}
 	}
 	// The last URL only pre-fills the interactive start screen; a headless
@@ -386,6 +432,13 @@ func buildApp(opts *config.Options, session *auth.Session, ffmpeg, ffprobe strin
 		Fetcher: pipeline,
 		Manager: manager,
 		Store:   state,
+	}
+	if opts.SMBURL != "" {
+		if target, parseErr := smb.ParseURL(opts.SMBURL); parseErr == nil {
+			remote := smb.NewRemote(target, opts.SMBUser, opts.SMBPassword, opts.SMBDomain)
+			application.SetRemote(remote)
+			logs.Logf("SMB-Upload aktiv: %s (lokale Dateien werden nach erfolgreichem Upload gelöscht)", remote.Destination())
+		}
 	}
 	application.Logf = logs.Logf
 	// A non-interactive default: callers that own a terminal replace it.

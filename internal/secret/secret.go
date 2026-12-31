@@ -28,6 +28,7 @@ type Store interface {
 const (
 	keyringService = "ard-plus-dl"
 	keyringUser    = "password"
+	smbKeyringUser = "smb-password"
 )
 
 // Open returns a keychain-backed store when the platform keychain answers, and
@@ -40,12 +41,32 @@ func Open(credentialsFile string) Store {
 	return keychain
 }
 
+// OpenSMB returns a store for the SMB password, kept separately from the ARD
+// Plus password in the keychain or credentials file.
+func OpenSMB(credentialsFile string) Store {
+	keychain := &Keychain{User: smbKeyringUser}
+	if err := keychain.available(); err != nil {
+		return &File{Path: credentialsFile, Key: "smb_password", Alias: "ARD_PLUS_SMB_PASSWORD"}
+	}
+	return keychain
+}
+
 // Keychain uses the operating system keychain (macOS Keychain, Windows
 // Credential Manager, Linux Secret Service).
-type Keychain struct{}
+type Keychain struct {
+	// User names the keychain entry; empty means the ARD Plus password.
+	User string
+}
+
+func (k *Keychain) user() string {
+	if k.User != "" {
+		return k.User
+	}
+	return keyringUser
+}
 
 func (k *Keychain) available() error {
-	_, err := keyring.Get(keyringService, keyringUser)
+	_, err := keyring.Get(keyringService, k.user())
 	if err == nil || errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -54,7 +75,7 @@ func (k *Keychain) available() error {
 
 // Get returns the stored password.
 func (k *Keychain) Get() (string, error) {
-	value, err := keyring.Get(keyringService, keyringUser)
+	value, err := keyring.Get(keyringService, k.user())
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", ErrNotFound
 	}
@@ -63,12 +84,12 @@ func (k *Keychain) Get() (string, error) {
 
 // Set stores the password.
 func (k *Keychain) Set(password string) error {
-	return keyring.Set(keyringService, keyringUser, password)
+	return keyring.Set(keyringService, k.user(), password)
 }
 
 // Clear removes the password.
 func (k *Keychain) Clear() error {
-	err := keyring.Delete(keyringService, keyringUser)
+	err := keyring.Delete(keyringService, k.user())
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -80,7 +101,27 @@ func (k *Keychain) Backend() string { return "Schlüsselbund" }
 
 // File stores the password in the credentials file, keeping the other keys.
 type File struct {
-	Path string
+	Path  string
+	Key   string
+	Alias string
+}
+
+func (f *File) key() string {
+	if f.Key != "" {
+		return f.Key
+	}
+	return keyringUser
+}
+
+func (f *File) alias() string {
+	if f.Alias != "" {
+		return f.Alias
+	}
+	return "ARD_PLUS_PASSWORD"
+}
+
+func (f *File) matches(key string) bool {
+	return key == f.key() || key == f.alias()
 }
 
 // Get reads the password from the credentials file.
@@ -95,7 +136,7 @@ func (f *File) Get() (string, error) {
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		key, value, found := strings.Cut(line, "=")
-		if found && (key == "password" || key == "ARD_PLUS_PASSWORD") && value != "" {
+		if found && f.matches(key) && value != "" {
 			return value, nil
 		}
 	}
@@ -112,7 +153,7 @@ func (f *File) Set(password string) error {
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSuffix(line, "\r")
 			key, _, found := strings.Cut(line, "=")
-			if found && (key == "password" || key == "ARD_PLUS_PASSWORD") {
+			if found && f.matches(key) {
 				continue
 			}
 			kept = append(kept, line)
@@ -123,7 +164,7 @@ func (f *File) Set(password string) error {
 	for len(kept) > 0 && kept[len(kept)-1] == "" {
 		kept = kept[:len(kept)-1]
 	}
-	kept = append(kept, "password="+password)
+	kept = append(kept, f.key()+"="+password)
 	content := strings.TrimLeft(strings.Join(kept, "\n"), "\n")
 	if !strings.HasSuffix(content, "\n") {
 		content += "\n"
@@ -147,7 +188,7 @@ func (f *File) Clear() error {
 	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSuffix(line, "\r")
 		key, _, found := strings.Cut(trimmed, "=")
-		if found && (key == "password" || key == "ARD_PLUS_PASSWORD") {
+		if found && f.matches(key) {
 			continue
 		}
 		kept = append(kept, trimmed)

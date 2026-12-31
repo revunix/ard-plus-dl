@@ -64,6 +64,50 @@ func (m *Model) applyEvent(event app.Event) {
 		} else {
 			m.appendLog(event.Message)
 		}
+	case app.EventUploadQueued:
+		m.uploads = append(m.uploads, uploadEntry{
+			label:     event.Label,
+			path:      event.Path,
+			remote:    event.Remote,
+			status:    "wartet",
+			startedAt: time.Now(),
+		})
+	case app.EventUploadStarted:
+		if index := m.uploadIndex(event.Path, event.Label); index >= 0 {
+			current := &m.uploads[index]
+			current.status = "lädt"
+			current.startedAt = time.Now()
+			if event.Remote != "" {
+				current.remote = event.Remote
+			}
+		}
+	case app.EventUploadProgress:
+		if index := m.uploadIndex(event.Path, event.Label); index >= 0 {
+			current := &m.uploads[index]
+			if current.status == "wartet" {
+				current.status = "lädt"
+				current.startedAt = time.Now()
+			}
+			current.done = event.Done
+			current.total = event.Total
+			if event.Remote != "" {
+				current.remote = event.Remote
+			}
+		}
+	case app.EventUploadDone:
+		if index := m.uploadIndex(event.Path, event.Label); index >= 0 {
+			current := &m.uploads[index]
+			current.status = "fertig"
+			if current.total > 0 {
+				current.done = current.total
+			}
+		}
+	case app.EventUploadFailed:
+		if index := m.uploadIndex(event.Path, event.Label); index >= 0 {
+			current := &m.uploads[index]
+			current.status = "fehlgeschlagen"
+			current.err = event.Message
+		}
 	}
 }
 
@@ -76,6 +120,26 @@ func (m *Model) jobIndex(label string) int {
 	for index := len(m.jobs) - 1; index >= 0; index-- {
 		if m.jobs[index].label == label {
 			return index
+		}
+	}
+	return -1
+}
+
+// uploadIndex resolves the upload an event belongs to by its local path, or
+// by its label when no path matches.
+func (m *Model) uploadIndex(path, label string) int {
+	if path != "" {
+		for index := len(m.uploads) - 1; index >= 0; index-- {
+			if m.uploads[index].path == path {
+				return index
+			}
+		}
+	}
+	if label != "" {
+		for index := len(m.uploads) - 1; index >= 0; index-- {
+			if m.uploads[index].label == label {
+				return index
+			}
 		}
 	}
 	return -1

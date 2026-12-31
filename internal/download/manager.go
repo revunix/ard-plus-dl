@@ -145,15 +145,24 @@ func (m *Manager) glob(pattern string) []string {
 	return matches
 }
 
-// hasOutput reports whether the glob matches a regular, non-empty file.
-func (m *Manager) hasOutput(pattern string) bool {
-	for _, match := range m.glob(pattern) {
+// OutputPath returns the first finished, non-empty file matching the item's
+// final glob, or "" when there is none.
+func (m *Manager) OutputPath(item Item) string {
+	for _, match := range m.glob(item.FinalGlob) {
 		info, err := os.Stat(match)
 		if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-			return true
+			return match
 		}
 	}
-	return false
+	return ""
+}
+
+// hasOutput reports whether the glob matches a regular, non-empty file.
+func (m *Manager) hasOutput(pattern string) bool {
+	if pattern == "" {
+		return false
+	}
+	return m.OutputPath(Item{FinalGlob: pattern}) != ""
 }
 
 // Finalize probes the finished download and moves it to its final name. When
