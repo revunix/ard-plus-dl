@@ -153,14 +153,14 @@ func (r *Remote) Put(ctx context.Context, localPath, relPath string, progress fu
 	if err != nil {
 		return fmt.Errorf("SMB login as %q: %w", r.user, err)
 	}
-	defer session.Logoff()
+	defer func() { _ = session.Logoff() }()
 	session = session.WithContext(ctx)
 
 	share, err := session.Mount(r.target.Share)
 	if err != nil {
 		return fmt.Errorf("mount SMB share %q: %w", r.target.Share, err)
 	}
-	defer share.Umount()
+	defer func() { _ = share.Umount() }()
 	share = share.WithContext(ctx)
 
 	if remoteDir != "." && remoteDir != "" {
